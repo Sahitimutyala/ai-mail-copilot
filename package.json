@@ -2,7 +2,7 @@
   "name": "ai-mail-copilot",
   "version": "0.1.0",
   "private": true,
-  "description": "Gmail client where an AI assistant drives the UI through natural language (Next.js, CopilotKit, OpenAI, Gmail API)",
+  "description": "Gmail client where an AI assistant drives the UI through natural language (Next.js, CopilotKit, Gemini, Gmail API)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

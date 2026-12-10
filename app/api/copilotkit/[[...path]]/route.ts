@@ -8,7 +8,7 @@ import { auth } from "@/auth";
 
 /**
  * The ONLY AI backend file. CopilotKit's runtime speaks to the browser
- * (multi-route API under /api/copilotkit/*) and to OpenAI. All actual
+ * (multi-route API under /api/copilotkit/*) and to Google Gemini. All actual
  * UI control happens client-side through the frontend tools registered
  * in components/assistant/ — this route never touches Gmail.
  */
@@ -46,7 +46,7 @@ change when you act — that is the entire point. Follow these rules:
 const runtime = new CopilotRuntime({
   agents: {
     default: new BuiltInAgent({
-      model: "openai/gpt-4o-mini",
+      model: "google/gemini-3.5-flash",
       prompt: ASSISTANT_INSTRUCTIONS,
       // Default is 1 — too low for chains like "filter, then open the first
       // result". Each tool call + follow-up text consumes a step.

@@ -5,7 +5,7 @@
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![CopilotKit](https://img.shields.io/badge/CopilotKit-v2-6366F1)
-![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-412991)
+![Gemini](https://img.shields.io/badge/Gemini-3.5_Flash-4285F4?logo=googlegemini&logoColor=white)
 ![Gmail API](https://img.shields.io/badge/Gmail_API-OAuth_2.0-EA4335?logo=gmail&logoColor=white)
 ![Auth.js](https://img.shields.io/badge/Auth.js-v5_beta-7C3AED)
 ![Vitest](https://img.shields.io/badge/tested_with-Vitest-6E9F18?logo=vitest&logoColor=white)
@@ -62,6 +62,8 @@ The **✦ Assistant** panel is open by default. Type a request, for example:
 | `write an email to team@example.com about tomorrow's meeting` | The compose card opens and its fields fill in one character at a time. |
 | `send it` | A **Send this email?** card appears in the chat. Nothing is sent until you click **Send**. |
 
+**Prefer talking?** Click **🎤 Speak** at the top of the panel and say the request. Your words appear as you speak and are sent when you pause; with **Speak replies** on, the answer is read aloud. This uses the browser's built-in Web Speech API (Chrome or Edge), so it needs no extra API key. Speech is converted to text by the browser vendor's service.
+
 Every tool and what it does on screen is listed in [The assistant's tools](#the-assistants-tools).
 
 ### Everyday polish
@@ -73,7 +75,7 @@ Every tool and what it does on screen is listed in [The assistant's tools](#the-
 
 The assistant acts on the app only through these 10 tools. They are *frontend tools*: functions the model can ask the browser to run. Nine are registered with `useFrontendTool` in `components/assistant/AssistantTools.tsx`. The tenth, `sendEmail`, is registered with `useHumanInTheLoop` in `components/assistant/ConfirmSendCard.tsx`. Each handler changes things through the same store actions and `/api/mail` routes the UI uses, then returns a short text result, which the model uses to tell you what happened.
 
-Here, "assistant" means the chat feature, "model" means `gpt-4o-mini`, and the "agent" is the runtime loop that lets the model call tools; one step is one model response.
+Here, "assistant" means the chat feature, "model" means Gemini 3.5 Flash (`gemini-3.5-flash`), and the "agent" is the runtime loop that lets the model call tools; one step is one model response.
 
 | Tool | Example request | What happens on screen |
 |---|---|---|
@@ -122,8 +124,8 @@ The model never sees the whole mailbox or attachments, and it gets only the firs
 Here is what happens when you type **"show unread emails from GitHub this week"**:
 
 1. **Chat to server.** CopilotKit's `CopilotChat` sends the conversation, the parameter schemas of the 10 tools (written with zod, a schema library) and the six context entries to the CopilotKit runtime under `/api/copilotkit` (a catch-all route that serves the runtime's sub-paths).
-2. **Auth check.** The route calls `auth()` and returns `401 Unauthorized` if there is no signed-in session, so strangers can't spend the OpenAI credit.
-3. **The model decides.** `BuiltInAgent` sends everything to `gpt-4o-mini` along with the system prompt, at temperature 0.2. It uses today's date from the context to work out "this week" and replies with a tool call, for example `applyFilters({ unreadOnly: true, from: "GitHub", after: "2026-09-08" })`.
+2. **Auth check.** The route calls `auth()` and returns `401 Unauthorized` if there is no signed-in session, so strangers can't spend your Gemini quota.
+3. **The model decides.** `BuiltInAgent` sends everything to Gemini 3.5 Flash along with the system prompt, at temperature 0.2. It uses today's date from the context to work out "this week" and replies with a tool call, for example `applyFilters({ unreadOnly: true, from: "GitHub", after: "2026-09-08" })`.
 4. **The tool runs in the browser.** The `applyFilters` handler calls `store.setFilters(...)`, the same action the filter bar uses.
 5. **The screen updates.** The **Unread** toggle turns on, the **From…** box shows "GitHub", the **After date** picker fills in, and a **Clear** button appears.
 6. **Data is fetched again.** `useEmailList` builds its React Query key from the filters through `buildGmailQuery()`, giving `['messages', 'inbox', 'is:unread from:GitHub after:2026/09/08']`. The key has changed, so React Query calls `GET /api/mail/messages?folder=inbox&q=…`.
@@ -148,13 +150,13 @@ flowchart TB
         Core["Gmail core<br/>lib/gmail/*"]
         Auth["Auth.js session + token refresh<br/>auth.ts, lib/google-token.ts"]
     end
-    OpenAI["OpenAI<br/>gpt-4o-mini"]
+    Gemini["Google Gemini<br/>gemini-3.5-flash"]
     Gmail["Gmail API"]
     GoogleOAuth["Google OAuth"]
 
     Chat -- "message + tool schemas + app context" --> Runtime
-    Runtime -- "prompt and tools" --> OpenAI
-    OpenAI -- "text and tool calls" --> Runtime
+    Runtime -- "prompt and tools" --> Gemini
+    Gemini -- "text and tool calls" --> Runtime
     Runtime -- "tool call" --> Tools
     Tools -- "same store actions" --> Store
     Tools -- "same mail routes" --> MailAPI
@@ -239,7 +241,7 @@ Replies from both the Reply button and the `replyToEmail` tool meet all three re
 | Styling | Tailwind CSS v4 (class-based dark mode) |
 | Mail | Gmail API (`googleapis`) |
 | Auth | Auth.js v5 (beta): Google OAuth, JWT sessions, no database |
-| AI | CopilotKit v2 (`BuiltInAgent`) + OpenAI `gpt-4o-mini` |
+| AI | CopilotKit v2 (`BuiltInAgent`) + Google Gemini 3.5 Flash |
 | Client state | Zustand |
 | Server data | TanStack React Query |
 | Sanitizing | `sanitize-html` |
@@ -247,7 +249,7 @@ Replies from both the Reply button and the `replyToEmail` tool meet all three re
 
 ## Getting started
 
-**Prerequisites:** Node.js 20.9 or newer (required by Next.js 16), a Google account, a Google Cloud project, and an OpenAI API key.
+**Prerequisites:** Node.js 20.9 or newer (required by Next.js 16), a Google account, a Google Cloud project, and a Gemini API key (free at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)).
 
 ### 1. Clone and install
 
@@ -299,7 +301,7 @@ npm run lint
 | `AUTH_SECRET` | Yes | Encrypts the Auth.js session cookie, which holds the Google tokens | `npx auth secret`, or any random string of 32+ characters |
 | `AUTH_GOOGLE_ID` | Yes | Google OAuth client ID | Google Cloud → Credentials |
 | `AUTH_GOOGLE_SECRET` | Yes | Google OAuth client secret, used for sign-in and server-side token refresh | Google Cloud → Credentials |
-| `OPENAI_API_KEY` | Yes | Lets the CopilotKit runtime call `gpt-4o-mini` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| `GOOGLE_API_KEY` | Yes | Lets the CopilotKit runtime call Gemini 3.5 Flash | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | `COPILOTKIT_TELEMETRY_DISABLED` | No | Turns off CopilotKit's anonymous, sampled runtime telemetry (`DO_NOT_TRACK` also works) | `true` or `1` |
 | `AUTH_TRUST_HOST` | Only for `npm start` or self-hosting | Lets Auth.js trust the request host behind a proxy. Not needed on Vercel or with `npm run dev`. | `true` |
 
@@ -308,7 +310,7 @@ npm run lint
 No `vercel.json` is required; Vercel detects Next.js automatically.
 
 1. In the [Vercel dashboard](https://vercel.com/new), **import** this GitHub repository.
-2. Under **Settings → Environment Variables**, add `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `OPENAI_API_KEY`, and optionally `COPILOTKIT_TELEMETRY_DISABLED=true`. Generate a fresh `AUTH_SECRET` for production. `AUTH_TRUST_HOST` isn't needed on Vercel.
+2. Under **Settings → Environment Variables**, add `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `GOOGLE_API_KEY`, and optionally `COPILOTKIT_TELEMETRY_DISABLED=true`. Generate a fresh `AUTH_SECRET` for production. `AUTH_TRUST_HOST` isn't needed on Vercel.
 3. **Deploy**, then note the production domain (for example `https://<project>.vercel.app`).
 4. In Google Cloud → **Credentials → your OAuth client**, add:
    - Authorized JavaScript origin: `https://<your-domain>`
@@ -319,7 +321,7 @@ Notes:
 
 - Changes to environment variables only take effect after a **redeploy**.
 - Google only accepts registered redirect URIs. Sign-in works on the production domain you added, but not on per-commit preview URLs unless you register those too.
-- The assistant endpoint requires a signed-in session, but every request still spends real OpenAI credit. Set a monthly usage limit in the OpenAI dashboard.
+- The assistant endpoint requires a signed-in session, but every request still uses your Gemini quota. Watch usage and set limits in Google AI Studio.
 
 ## Scripts
 
@@ -353,7 +355,7 @@ There are no automated tests yet for the HTML sanitizer, sync, token refresh, th
 - **Frontend tools instead of server-side tools.** The assistant's actions run in the browser through the store, so every action is visible and takes the same code path as a click. Tool handlers stay single-turn: they change state and return a string, which avoids a known CopilotKit problem with nested agent runs (issue #4106). The trade-off is that the assistant only works while its panel is open.
 - **Confirmation only where it matters.** Filtering, opening and drafting are easy to undo, so they happen immediately. Sending can't be undone, so an assistant-started send waits for a click.
 - **CopilotKit v2, pinned exactly.** Its hooks map directly onto actions, visible context and a human-in-the-loop step. Why the exact pin matters: see [Packages](#packages-and-why-each-is-used).
-- **OpenAI `gpt-4o-mini` at temperature 0.2.** It is fast and inexpensive and handles tool calls well, and the low temperature keeps tool use consistent. The model is set by a single string. The runtime also understands prefixes such as `anthropic/` and `google/`, so switching providers means changing that string and setting the matching API key.
+- **Gemini 3.5 Flash at temperature 0.2.** It is fast, has a free tier and handles tool calls well, and the low temperature keeps tool use consistent. (The project started on OpenAI `gpt-4o-mini`; older Gemini models such as `gemini-2.5-flash` are no longer offered to new API keys.) The model is set by a single string. The runtime also understands prefixes such as `openai/` and `anthropic/`, so switching providers means changing that string and setting the matching API key.
 - **Polling before push.** A `users.history.list` call costs 2 Gmail quota units, so a 15-second poll uses about 8 units per minute per open app. It works the same locally and on Vercel with no extra infrastructure. Push (Gmail `users.watch` → Pub/Sub → webhook) could be added on top, keeping the poll as a fallback.
 - **Headers for the list, full body on open.** The list only needs headers, so it requests metadata only, 10 messages at a time. The full body is fetched when an email is opened and cached for 5 minutes. Cost check against Google's current quota table: `messages.list` is 5 units and `messages.get` is 20, so a 25-row list load costs about 505 units of Gmail's limit of 6,000 units per user per minute (per project).
 - **JWT sessions, no database.** The session lives in an encrypted cookie, so no database is needed; Google tokens are kept there and refreshed on the server. Refreshes are cached in memory and deduplicated, so requests that arrive together share one call to Google. The trade-off is that nothing is stored between sessions, and the refresh cache belongs to a single server instance.
@@ -434,6 +436,7 @@ The code is split by layer: `app/` for pages and API routes, `components/` for t
 │   │   ├── AssistantPanel.tsx               right-hand panel with the embedded CopilotChat
 │   │   ├── AssistantTools.tsx               the 9 useFrontendTool tools
 │   │   ├── ConfirmSendCard.tsx              sendEmail human-in-the-loop confirmation card
+│   │   ├── VoiceControl.tsx                 mic button (speech to text) and spoken replies
 │   │   ├── AssistantContext.tsx             app state shared with the model
 │   │   └── typewriter.ts                    character-by-character draft fill
 │   ├── mail/
@@ -489,7 +492,7 @@ Versions are the installed versions from `package-lock.json`. Packages marked **
 
 | Package | Version | What it does | Why it's here |
 |---|---|---|---|
-| `next` | 16.2.10 (pinned) | Serves the pages and runs the server-side API routes. | One project holds both the React UI and the server code that talks to Gmail and OpenAI, and it deploys to Vercel with no extra setup. |
+| `next` | 16.2.10 (pinned) | Serves the pages and runs the server-side API routes. | One project holds both the React UI and the server code that talks to Gmail and Gemini, and it deploys to Vercel with no extra setup. |
 | `react` | 19.2.4 (pinned) | The component library the whole UI is built with. | Next.js and CopilotKit are both built on React, so the mail screens and the chat panel share one component model. |
 | `react-dom` | 19.2.4 (pinned) | Renders React components to HTML, in the browser and on the server. | Required by Next.js, and must match `react` exactly. |
 
@@ -498,7 +501,7 @@ Versions are the installed versions from `package-lock.json`. Packages marked **
 | Package | Version | What it does | Why it's here |
 |---|---|---|---|
 | `@copilotkit/react-core` | 1.62.1 (pinned) | The chat panel (`CopilotChat`), `CopilotKitProvider`, and the hooks that let the AI see app state and use its actions. | The v2 hooks match the design directly: `useFrontendTool` (actions), `useAgentContext` (what the AI sees) and `useHumanInTheLoop` (confirm before sending). |
-| `@copilotkit/runtime` | 1.62.1 (pinned) | The server-side runtime that relays messages between the chat and OpenAI and streams the replies back. | `BuiltInAgent` sets up the model, prompt and tool loop in a few lines, and `createCopilotRuntimeHandler` fits into one catch-all route. |
+| `@copilotkit/runtime` | 1.62.1 (pinned) | The server-side runtime that relays messages between the chat and Gemini and streams the replies back. | `BuiltInAgent` sets up the model, prompt and tool loop in a few lines, and `createCopilotRuntimeHandler` fits into one catch-all route. |
 | `zod` | 3.25.76 | Defines the shape of each tool's parameters. | CopilotKit turns these schemas into the tool definitions the model receives. zod 3.25 satisfies all of them: CopilotKit's runtime depends on zod 3, and the AI SDK accepts 3.25+ (or 4). |
 
 **Gmail, auth and safety**
@@ -545,7 +548,7 @@ Versions are the installed versions from `package-lock.json`. Packages marked **
 | Package | Version | Role |
 |---|---|---|
 | `ai` (Vercel AI SDK) | 6.0.218 | The engine inside `BuiltInAgent`: it streams the model's answer and runs the tool-calling loop. `maxSteps: 10` sets its step limit. |
-| `@ai-sdk/openai` | 3.0.80 | The OpenAI connector. The runtime turns `"openai/gpt-4o-mini"` into an OpenAI model that reads its key from `OPENAI_API_KEY`. |
+| `@ai-sdk/google` | 3.0.88 | The Gemini connector. The runtime turns `"google/gemini-3.5-flash"` into a Gemini model that reads its key from `GOOGLE_API_KEY`. |
 | `@ai-sdk/provider`, `@ai-sdk/provider-utils` | 3.0.13, 4.0.35 | Shared AI SDK building blocks that give every model connector the same interface. |
 | `@copilotkit/core` | 1.62.1 | CopilotKit v2's framework-neutral client engine. The React v2 hooks are thin wrappers around it. |
 | `@copilotkit/shared` | 1.62.1 | Helpers shared by the CopilotKit packages, including the telemetry opt-out check. |
