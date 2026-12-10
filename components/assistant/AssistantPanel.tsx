@@ -4,6 +4,7 @@ import { CopilotChat } from "@copilotkit/react-core/v2";
 import { AssistantTools } from "./AssistantTools";
 import { AssistantContext } from "./AssistantContext";
 import { ConfirmSendTool } from "./ConfirmSendCard";
+import { VoiceControl } from "./VoiceControl";
 
 /**
  * The assistant panel: CopilotKit's embedded chat plus our tool and context
@@ -29,6 +30,7 @@ export function AssistantPanel({
       <div className="border-b border-zinc-200 px-4 py-3 text-sm font-semibold text-zinc-700 dark:border-zinc-800 dark:text-zinc-200">
         ✦ Assistant
       </div>
+      <VoiceControl />
       <div className="min-h-0 flex-1">
         <CopilotChat className="h-full" />
       </div>
