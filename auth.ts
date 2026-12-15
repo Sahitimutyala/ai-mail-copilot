@@ -40,6 +40,12 @@ declare module "next-auth/jwt" {
     refreshToken?: string;
     /** Unix seconds when the access token expires */
     expiresAt?: number;
+    /**
+     * Google's stable account id (the OAuth `sub`). Auth.js's own token.sub
+     * is a random UUID minted per sign-in when there's no database adapter,
+     * so this is the id we key per-user data (Firestore draft history) on.
+     */
+    googleId?: string;
     error?: "RefreshTokenError";
   }
 }
@@ -65,6 +71,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           accessToken: account.access_token,
           refreshToken: account.refresh_token,
           expiresAt: account.expires_at,
+          googleId: account.providerAccountId,
         };
       }
 

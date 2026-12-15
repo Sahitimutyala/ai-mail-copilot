@@ -31,7 +31,7 @@ AI Mail Copilot is a working email client built on the Gmail API. The assistant 
 A common pattern for AI in email is a chatbot beside the inbox. This project takes a different approach: **the AI drives the same interface a person uses.**
 
 - **One state, two drivers.** A single Zustand store (Zustand is a small shared-state library) in `store/mail-store.ts` describes what is on screen. The filter bar, folder buttons and compose card change that store, and the assistant's tools change it through the same store actions. "The user clicked Unread" and "the assistant filtered to unread" are the same state change, so both give the same result.
-- **No special access for the AI.** Every tool calls an existing store action or an existing `/api/mail` route, and those routes require the user's signed-in session on the server. The only tools that can affect the app are its 10 registered ones (details in [Security](#security)). None of them can delete or archive mail, or change labels beyond read/unread.
+- **No special access for the AI.** Every tool calls an existing store action or an existing `/api/mail` route, and those routes require the user's signed-in session on the server. The only tools that can affect the app are its 11 registered ones (details in [Security](#security)). None of them can delete or archive mail, or change labels beyond read/unread.
 - **You stay in control.** A send started by the assistant goes through a confirmation card that pauses the conversation until you click. If you click into the compose card while the assistant is typing, the draft completes at once and you can edit it.
 - **Real Gmail, handled carefully.** Replies land in the original Gmail conversation, and outgoing headers are protected against injection. New mail is picked up by a 15-second poll of Gmail's history API (a list of changes since a saved checkpoint), which recovers on its own when the checkpoint expires. Email HTML is sanitized on the server, and Google tokens stay in an encrypted, httpOnly cookie.
 - **Small enough to read.** The whole AI backend (model, prompt and auth guard) is one route file. The Gmail logic lives in a React-free `lib/gmail/` layer with unit tests.
@@ -50,6 +50,13 @@ A common pattern for AI in email is a chatbot beside the inbox. This project tak
 - A Gmail-style **compose card** with To, Cc, Subject and body. It can be minimized to a slim bar and restored.
 - **Reply** fills in the sender's Reply-To address when one is set (otherwise the From address) and a "Re:" subject that doesn't stack. The reply is threaded into the original Gmail conversation.
 - **Forward** adds a "Fwd:" subject and a `---------- Forwarded message ----------` block with the original's From, Date, Subject, To and text.
+- **Save to Gmail Drafts** stores the compose card as a real draft in your Gmail account through the Gmail API (pressing it again updates the same draft). When you send, that Gmail draft is removed so no copy is left behind.
+
+### Keep a history of AI drafts
+
+- Every draft the assistant writes (new email, reply or forward) is saved to **AI draft history** in Firebase Firestore, with the recipient, subject, generated text, **the request you made** and the date.
+- Open **✦ AI drafts** in the left menu (or ask "show my old drafts about the offsite") to **search** by recipient, subject, text or request, **view** a draft, **delete** it, or click **Continue editing** to reopen it in the compose card. Edits autosave back to the same history entry.
+- History is private to each signed-in Google account. Details in [AI draft history (Firestore)](#ai-draft-history-firestore).
 
 ### Ask the assistant
 
@@ -73,7 +80,7 @@ Every tool and what it does on screen is listed in [The assistant's tools](#the-
 
 ## The assistant's tools
 
-The assistant acts on the app only through these 10 tools. They are *frontend tools*: functions the model can ask the browser to run. Nine are registered with `useFrontendTool` in `components/assistant/AssistantTools.tsx`. The tenth, `sendEmail`, is registered with `useHumanInTheLoop` in `components/assistant/ConfirmSendCard.tsx`. Each handler changes things through the same store actions and `/api/mail` routes the UI uses, then returns a short text result, which the model uses to tell you what happened.
+The assistant acts on the app only through these 11 tools. They are *frontend tools*: functions the model can ask the browser to run. Ten are registered with `useFrontendTool` in `components/assistant/AssistantTools.tsx`. The eleventh, `sendEmail`, is registered with `useHumanInTheLoop` in `components/assistant/ConfirmSendCard.tsx`. Each handler changes things through the same store actions and `/api/mail` routes the UI uses, then returns a short text result, which the model uses to tell you what happened.
 
 Here, "assistant" means the chat feature, "model" means Gemini 3.5 Flash (`gemini-3.5-flash`), and the "agent" is the runtime loop that lets the model call tools; one step is one model response.
 
@@ -86,11 +93,12 @@ Here, "assistant" means the chat feature, "model" means Gemini 3.5 Flash (`gemin
 | `openEmail` | "Open the one from Amazon" | The email opens in the reading pane and is marked read if it was unread. |
 | `replyToEmail` | "Reply to this saying thanks, I'll take a look" | A **Reply** card opens, addressed to the Reply-To address or the sender, with a "Re:" subject, a "Replying in thread" note, and the body filled in. It replies to the open email unless told otherwise. |
 | `forwardEmail` | "Forward this to team@example.com with a note saying FYI" | A card opens with a "Fwd:" subject. Your note is filled in above the forwarded-message block. |
+| `showDraftHistory` | "Show my previous drafts to Sarah" | The **AI drafts** view opens with the search box filled in. Drafts the assistant writes with `composeEmail`, `replyToEmail`, `forwardEmail` (and `updateComposeDraft` on a hand-written card) are saved there automatically, with your request as the prompt. |
 | `navigate` | "Go to my sent folder" | **Sent** is highlighted, filters reset, any open email closes, and the list shows sent mail. |
 | `markRead` | "Mark the first three emails as read" | Unread dots and bold text update. It accepts up to 25 email ids and can also mark emails as unread, which no UI button does. |
 | `sendEmail` | "Send it" | A **Send this email?** card appears in the chat with To, Subject, a body preview, and **Cancel** / **Send** buttons. The conversation waits for your click, then shows "Email sent ✓" or "Cancelled — nothing was sent." |
 
-Only `sendEmail` draws a card in the chat. The other nine tools show their results in the mail interface itself, and the assistant describes them in text.
+Only `sendEmail` draws a card in the chat. The other ten tools show their results in the mail interface itself, and the assistant describes them in text.
 
 **Multi-step requests work in one message.** The agent may take up to 10 steps (`maxSteps: 10`). `applyFilters` returns the top 5 matches with their ids, and the model can pass one straight to `openEmail`. That is how "find the email from Amazon and open it" works.
 
@@ -123,7 +131,7 @@ The model never sees the whole mailbox or attachments, and it gets only the firs
 
 Here is what happens when you type **"show unread emails from GitHub this week"**:
 
-1. **Chat to server.** CopilotKit's `CopilotChat` sends the conversation, the parameter schemas of the 10 tools (written with zod, a schema library) and the six context entries to the CopilotKit runtime under `/api/copilotkit` (a catch-all route that serves the runtime's sub-paths).
+1. **Chat to server.** CopilotKit's `CopilotChat` sends the conversation, the parameter schemas of the 11 tools (written with zod, a schema library) and the six context entries to the CopilotKit runtime under `/api/copilotkit` (a catch-all route that serves the runtime's sub-paths).
 2. **Auth check.** The route calls `auth()` and returns `401 Unauthorized` if there is no signed-in session, so strangers can't spend your Gemini quota.
 3. **The model decides.** `BuiltInAgent` sends everything to Gemini 3.5 Flash along with the system prompt, at temperature 0.2. It uses today's date from the context to work out "this week" and replies with a tool call, for example `applyFilters({ unreadOnly: true, from: "GitHub", after: "2026-09-08" })`.
 4. **The tool runs in the browser.** The `applyFilters` handler calls `store.setFilters(...)`, the same action the filter bar uses.
@@ -187,7 +195,7 @@ flowchart TB
 
 ### API routes
 
-All mail access goes through four `/api/mail` routes; Auth.js and CopilotKit each have one catch-all route.
+All mail access goes through five `/api/mail` routes, AI draft history through two `/api/drafts` routes; Auth.js and CopilotKit each have one catch-all route.
 
 <details>
 <summary><strong>Route reference</strong></summary>
@@ -197,8 +205,12 @@ All mail access goes through four `/api/mail` routes; Auth.js and CopilotKit eac
 | `GET /api/mail/messages?folder=&q=&pageToken=` | Lists up to 25 messages and returns `{ emails, nextPageToken }`. The folder (`sent`; anything else means inbox) is sent to Gmail as a label id, not inside `q`. |
 | `GET /api/mail/messages/[id]` | Returns the full message: sanitized HTML, plain text, Cc, Reply-To, and the Message-ID and References headers. |
 | `PATCH /api/mail/messages/[id]` | Takes `{ read }` and removes or adds Gmail's `UNREAD` label. |
-| `POST /api/mail/send` | Takes `{ to, cc?, subject, body, threadId?, inReplyTo?, references? }` and returns `{ id, threadId }`. Returns 400 if `to` is blank. |
+| `POST /api/mail/send` | Takes `{ to, cc?, subject, body, threadId?, inReplyTo?, references?, gmailDraftId? }` and returns `{ id, threadId }`. Returns 400 if `to` is blank. If `gmailDraftId` is given, that Gmail draft is deleted after sending. |
+| `POST /api/mail/drafts` | Saves a real Gmail draft from `{ to?, cc?, subject?, body?, threadId?, inReplyTo?, references?, gmailDraftId? }`. With `gmailDraftId` it updates that draft (or creates a new one if it was deleted in Gmail). Returns `{ gmailDraftId }`. |
 | `GET /api/mail/sync?historyId=` | Returns `{ historyId, changedIds, fullResync }` for the sync poll. |
+| `GET /api/drafts?q=` | Lists the signed-in user's AI drafts, newest first (up to 200), filtered by `q`. Returns `{ drafts }`. |
+| `POST /api/drafts` | Saves an AI draft `{ to, cc, subject, body, prompt, kind, replyTo, gmailDraftId }`. Returns the draft with `id`, `createdAt`, `updatedAt` (201). |
+| `GET`, `PATCH`, `DELETE /api/drafts/[id]` | View, edit (`to`, `cc`, `subject`, `body`, `replyTo`, `gmailDraftId`) or delete one of the user's own drafts. Anyone else's id returns 404. |
 | `GET` and `POST /api/auth/[...nextauth]` | Auth.js sign-in, callback, session and sign-out. These are public by design. |
 | `GET` and `POST /api/copilotkit/[[...path]]` | The CopilotKit runtime. Requires a signed-in session. |
 
@@ -246,6 +258,70 @@ Replies from both the Reply button and the `replyToEmail` tool meet all three re
 | Server data | TanStack React Query |
 | Sanitizing | `sanitize-html` |
 | Tests | Vitest |
+
+## AI draft history (Firestore)
+
+Firestore keeps the **app's own history** of what the assistant wrote. Real Gmail drafts are still saved only through the Gmail API (**Save to Gmail Drafts**); the two are linked by `gmailDraftId`.
+
+```mermaid
+flowchart LR
+    Tool["AI tool<br/>(browser)"] -- "POST /api/drafts" --> API["/api/drafts<br/>(Next.js server)"]
+    Compose["Compose card<br/>autosave"] -- "PATCH /api/drafts/id" --> API
+    History["AI drafts view"] -- "GET / DELETE" --> API
+    API -- "Firebase Admin SDK" --> FS[("Firestore<br/>users/{googleId}/aiDrafts")]
+    Compose -- "POST /api/mail/drafts" --> Gmail["Gmail API<br/>(real drafts)"]
+```
+
+**What is stored** (one document per draft, at `users/{googleId}/aiDrafts/{draftId}`):
+
+| Field | Meaning |
+|---|---|
+| `to`, `cc`, `subject`, `body` | The draft (body as generated, then as edited) |
+| `prompt` | The request you made that produced it |
+| `kind` | `compose`, `reply` or `forward` |
+| `replyTo` | Thread details for replies, so a reopened reply stays in its Gmail thread |
+| `gmailDraftId` | The matching Gmail draft, once saved there |
+| `ownerId`, `ownerEmail` | Your Google account id and email |
+| `createdAt`, `updatedAt` | Firestore timestamps |
+
+**How it stays private**
+
+- Browsers never talk to Firestore. Every read and write goes through the app's `/api/drafts` routes, which use the Firebase Admin SDK on the server with a service account kept in environment variables.
+- The owner is taken from the encrypted session cookie on the server: your Google account id (`googleId`, Google's stable `sub`). It is never read from the request, so nobody can claim another user's id. Each query only touches `users/{yourId}/aiDrafts`, and someone else's draft id simply returns 404.
+- `firestore.rules` denies **all** direct client access, so the database is closed even to someone who knows the project id.
+- Input is validated with zod (allowed fields only, size limits), draft ids must be URL-safe, and storage errors are logged on the server but never returned to the browser.
+- The service-account key is never committed: `.env*` and service-account JSON files are gitignored.
+
+**Set it up** (about 5 minutes):
+
+1. In the [Firebase console](https://console.firebase.google.com), **add a project**. You can pick your existing Google Cloud project.
+2. Open **Build → Firestore Database → Create database**. Choose a location and **production mode**.
+3. Publish the rules: paste `firestore.rules` into **Firestore → Rules → Publish**, or run `npx firebase-tools deploy --only firestore:rules --project <project-id>`.
+4. Open **Project settings → Service accounts → Generate new private key**. From the downloaded JSON, copy `project_id`, `client_email` and `private_key` into `.env.local`:
+   ```bash
+   FIREBASE_PROJECT_ID=your-project-id
+   FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@your-project-id.iam.gserviceaccount.com
+   FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----\n"
+   ```
+   Keep the key on one line, with the `\n` sequences, inside double quotes. Copy **`private_key`** (about 1,700 characters, starting with `-----BEGIN PRIVATE KEY-----`), not the short `private_key_id`, and leave out the comma that follows it in the JSON. Then **delete the JSON file**.
+5. Run `npm run check:firestore`. It writes, reads, lists, updates and deletes one test document and reports any problem.
+6. Restart `npm run dev`, **sign out and in again** once (older sessions don't carry the Google account id), and ask the assistant to write an email. It appears under **✦ AI drafts**.
+
+Without these variables the app still works: the AI drafts view explains what's missing and the API answers 503. To try the feature locally with no Firebase project, set `DRAFTS_BACKEND=memory` in `.env.local`. History is then kept in memory until the dev server restarts, and this setting is ignored in production builds.
+
+**Troubleshooting**
+
+| What you see | Cause | Fix |
+|---|---|---|
+| `check:firestore`: "Failed to parse private key … DECODER routines::unsupported" | `FIREBASE_PRIVATE_KEY` holds the wrong value, usually the 40-character `private_key_id` | Paste the long `private_key` value instead |
+| The key line ends in `",` | The comma was copied from the JSON | Delete the comma after the closing quote |
+| `check:firestore`: "NOT_FOUND" or "database does not exist" | Firestore wasn't created in this project | Firebase console → Firestore Database → Create database |
+| AI drafts view: "Please sign in again." while signed in | The session predates the Google account id | Sign out and sign in once |
+| AI drafts view: "Draft history isn't set up yet" | `FIREBASE_*` variables missing, or the dev server wasn't restarted | Add them to `.env.local` and restart `npm run dev` |
+| Sign-in shows "Server error: problem with the server configuration" | Auth.js hides the real cause. Look in the terminal or `.next/dev/logs/next-development.log` for `[auth][cause]`. `ConnectTimeoutError` means Google couldn't be reached for a moment | Try again; turn off a VPN or proxy if it keeps happening |
+| The draft shows in the app but not in the Firebase console | The console doesn't refresh itself, and `users/{id}` appears in grey italics because only its `aiDrafts` subcollection exists | Refresh, then click `users` → your id → `aiDrafts` |
+
+Search loads your latest 200 drafts and matches every word against recipient, subject, body and request on the server. Firestore has no built-in full-text search, which is fine at this size.
 
 ## Getting started
 
@@ -302,6 +378,10 @@ npm run lint
 | `AUTH_GOOGLE_ID` | Yes | Google OAuth client ID | Google Cloud → Credentials |
 | `AUTH_GOOGLE_SECRET` | Yes | Google OAuth client secret, used for sign-in and server-side token refresh | Google Cloud → Credentials |
 | `GOOGLE_API_KEY` | Yes | Lets the CopilotKit runtime call Gemini 3.5 Flash | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| `FIREBASE_PROJECT_ID` | For draft history | Firebase project id | Firebase → Project settings |
+| `FIREBASE_CLIENT_EMAIL` | For draft history | Service-account email used by the server | Service-account JSON (`client_email`) |
+| `FIREBASE_PRIVATE_KEY` | For draft history | Service-account private key (one line, `\n` escaped, quoted). Server-only, never commit it | Service-account JSON (`private_key`) |
+| `DRAFTS_BACKEND` | No | `memory` keeps draft history in memory for local trials without Firebase. Ignored in production | `memory` |
 | `COPILOTKIT_TELEMETRY_DISABLED` | No | Turns off CopilotKit's anonymous, sampled runtime telemetry (`DO_NOT_TRACK` also works) | `true` or `1` |
 | `AUTH_TRUST_HOST` | Only for `npm start` or self-hosting | Lets Auth.js trust the request host behind a proxy. Not needed on Vercel or with `npm run dev`. | `true` |
 
@@ -310,7 +390,7 @@ npm run lint
 No `vercel.json` is required; Vercel detects Next.js automatically.
 
 1. In the [Vercel dashboard](https://vercel.com/new), **import** this GitHub repository.
-2. Under **Settings → Environment Variables**, add `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `GOOGLE_API_KEY`, and optionally `COPILOTKIT_TELEMETRY_DISABLED=true`. Generate a fresh `AUTH_SECRET` for production. `AUTH_TRUST_HOST` isn't needed on Vercel.
+2. Under **Settings → Environment Variables**, add `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `GOOGLE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (paste the key with its `\n` sequences), and optionally `COPILOTKIT_TELEMETRY_DISABLED=true`. Generate a fresh `AUTH_SECRET` for production. `AUTH_TRUST_HOST` isn't needed on Vercel.
 3. **Deploy**, then note the production domain (for example `https://<project>.vercel.app`).
 4. In Google Cloud → **Credentials → your OAuth client**, add:
    - Authorized JavaScript origin: `https://<your-domain>`
@@ -332,6 +412,7 @@ Notes:
 | `npm start` | Serve the production build (set `AUTH_TRUST_HOST=true` locally) |
 | `npm run lint` | Run ESLint |
 | `npm test` | Run the Vitest unit tests once |
+| `npm run check:firestore` | Check the Firestore connection with the `FIREBASE_*` variables from `.env.local` |
 
 ## Testing
 
@@ -345,9 +426,12 @@ The unit tests focus on the pure functions in `lib/gmail/`, where a subtle bug w
 |---|---|
 | `tests/query.test.ts` | `buildGmailQuery()`: quoting multi-word terms, converting dates to Gmail's format, a stable order for combined filters, passing raw operators through; plus `toGmailDate()` and `hasActiveFilters()` |
 | `tests/mime.test.ts` | Header-injection safety (a `Bcc:` smuggled into To with CR/LF line-break characters), `In-Reply-To`/`References` threading headers, non-ASCII subjects encoded per RFC 2047, non-stacking Re:/Fwd: subjects, and a reversible base64url encoding |
+| `tests/drafts-api.test.ts` | The AI draft history workflow through the real `/api/drafts` handlers: save, list newest first, search, view, edit (prompt and creation date kept), delete; one user can't list, read, edit or delete another's drafts; spoofed owner fields, bad ids, invalid input, a signed-out user and a missing Firestore setup are refused; storage errors aren't leaked |
+| `tests/drafts-firestore.test.ts` | The Firestore repository against an in-memory fake of the Admin SDK: document paths per user, stored owner fields, timestamp conversion, ordering and limits, update/delete scoped to the owner |
+| `tests/drafts-unit.test.ts` | Draft validation defaults, id rules, search matching, and picking the user's request from the chat as the draft's prompt |
 | `tests/parse.test.ts` | Address parsing (including quoted display names), extracting bodies from nested MIME trees, decoding entities in snippets, case-insensitive header lookup, and mapping Gmail messages to list rows |
 
-There are no automated tests yet for the HTML sanitizer, sync, token refresh, the API routes, the UI components or the assistant tools.
+There are no automated tests yet for the HTML sanitizer, sync, token refresh, the `/api/mail` routes, the UI components or the assistant tools. Run `npm run check:firestore` to test against your real Firestore database.
 
 ## Key decisions & trade-offs
 
@@ -368,17 +452,18 @@ There are no automated tests yet for the HTML sanitizer, sync, token refresh, th
 - **Token storage.** Google access and refresh tokens are kept only inside Auth.js's session cookie, which is encrypted (JWE), `httpOnly` and `SameSite=Lax`, so browser JavaScript can't read it. The session visible to the client (`/api/auth/session`) carries only the user's basic profile (name, email, image), the expiry time and a refresh-error flag, never tokens. Server code decrypts the cookie on each request.
 - **Server-only modules.** `lib/gmail/client.ts` and `lib/google-token.ts` import `server-only`, so the build fails if browser code imports them.
 - **Per-route auth.** Every mail route calls `getGmail()` before touching Gmail, which returns 401 without a valid session. The AI endpoint checks `auth()` and returns 401 for anonymous requests, and it never calls Gmail itself.
-- **Limited AI actions.** The only tools that affect the app are the 10 registered ones, and they use the same store actions and API routes as the UI. CopilotKit's `BuiltInAgent` also offers the model two built-in state tools, `AGUISendStateSnapshot` and `AGUISendStateDelta`, which edit the agent's own state object and can't reach mail, the store or the routes. There is no delete or archive tool, and a send started by the assistant always requires a click on the confirmation card.
+- **Limited AI actions.** The only tools that affect the app are the 11 registered ones, and they use the same store actions and API routes as the UI. CopilotKit's `BuiltInAgent` also offers the model two built-in state tools, `AGUISendStateSnapshot` and `AGUISendStateDelta`, which edit the agent's own state object and can't reach mail, the store or the routes. There is no delete or archive tool, and a send started by the assistant always requires a click on the confirmation card.
 - **HTML sanitizing** (`lib/gmail/sanitize.ts`, run on the server):
   - scripts, iframes, forms, inputs, `<style>` and `on*` event handlers are removed
   - links may only use `http`, `https` or `mailto`, and every link opens in a new tab with `rel="noopener noreferrer"`
   - images may only load from `https` or `data:` URLs
   - inline CSS is limited to an allowlist, and `url()` backgrounds are rejected
+- **Draft history isolation.** Firestore is reached only from the server with the Admin SDK. The owner id comes from the encrypted session, every query is limited to `users/{googleId}/aiDrafts`, `firestore.rules` denies all direct client access, and the service-account key lives only in environment variables. See [AI draft history (Firestore)](#ai-draft-history-firestore).
 - **Header-injection protection.** In outgoing mail, To, Cc, Subject, In-Reply-To and References have any CR/LF (line-break characters) replaced with a space, so a smuggled `Bcc:` line can't become a header. A unit test covers this for To.
 
 ### Known gaps
 
-- There is no Content-Security-Policy and there are no custom security headers (`next.config.ts` is empty). Sanitized email HTML is inserted into the app's own page with `dangerouslySetInnerHTML`, not a sandboxed iframe.
+- There is no Content-Security-Policy and there are no custom security headers (`next.config.ts` only pins the Turbopack root). Sanitized email HTML is inserted into the app's own page with `dangerouslySetInnerHTML`, not a sandboxed iframe.
 - Remote `https` images in emails load automatically, so tracking pixels still work. There is no image proxy.
 - Gmail API error messages and status codes are passed back to the client unchanged. Input validation on the routes is minimal; for example, `PATCH` doesn't check that `read` is a boolean.
 
@@ -422,7 +507,10 @@ The code is split by layer: `app/` for pages and API routes, `components/` for t
 │   ├── api/
 │   │   ├── auth/[...nextauth]/route.ts      Auth.js handlers (sign-in, callback, session, sign-out)
 │   │   ├── copilotkit/[[...path]]/route.ts  CopilotKit runtime: BuiltInAgent, system prompt, auth guard
+│   │   ├── drafts/route.ts                  GET list/search, POST save (AI draft history)
+│   │   ├── drafts/[id]/route.ts             GET, PATCH, DELETE one of the user's drafts
 │   │   └── mail/
+│   │       ├── drafts/route.ts              POST save/update a real Gmail draft
 │   │       ├── messages/route.ts            GET list (folder, q)
 │   │       ├── messages/[id]/route.ts       GET full message, PATCH read/unread
 │   │       ├── send/route.ts                POST send (plain text, reply threading)
@@ -434,26 +522,38 @@ The code is split by layer: `app/` for pages and API routes, `components/` for t
 ├── components/
 │   ├── assistant/
 │   │   ├── AssistantPanel.tsx               right-hand panel with the embedded CopilotChat
-│   │   ├── AssistantTools.tsx               the 9 useFrontendTool tools
+│   │   ├── AssistantTools.tsx               the 10 useFrontendTool tools; records AI drafts
 │   │   ├── ConfirmSendCard.tsx              sendEmail human-in-the-loop confirmation card
 │   │   ├── VoiceControl.tsx                 mic button (speech to text) and spoken replies
 │   │   ├── AssistantContext.tsx             app state shared with the model
 │   │   └── typewriter.ts                    character-by-character draft fill
+│   ├── drafts/
+│   │   └── DraftHistory.tsx                 AI drafts view: search, view, delete, continue editing
 │   ├── mail/
 │   │   ├── MailApp.tsx                      header, column layout, CopilotKitProvider
-│   │   ├── FolderNav.tsx                    Compose, Inbox, Sent
+│   │   ├── FolderNav.tsx                    Compose, Inbox, Sent, AI drafts
 │   │   ├── FilterBar.tsx                    search, from, dates, unread, clear
 │   │   ├── EmailList.tsx                    list rows plus loading, empty and error states
 │   │   ├── EmailDetail.tsx                  reading pane, Reply, Forward
-│   │   ├── ComposeModal.tsx                 floating compose card
+│   │   ├── ComposeModal.tsx                 floating compose card, Save to Gmail Drafts, history autosave
 │   │   └── icons.tsx                        inline SVG icons (no icon library)
 │   ├── providers.tsx                        TanStack Query client
 │   └── theme.tsx                            no-flash theme script and toggle
 ├── hooks/
+│   ├── use-ai-drafts.ts                     draft history queries and mutations, Gmail draft save
+│   ├── use-compose-saving.ts                history autosave and Save to Gmail for the compose card
 │   ├── use-mailbox.ts                       list and detail queries, mark read
 │   ├── use-send.ts                          send mutation
 │   └── use-sync.ts                          15-second sync poll
 ├── lib/
+│   ├── drafts/
+│   │   ├── schema.ts                        AiDraft type, zod validation, search
+│   │   ├── repository.ts                    Firestore and in-memory storage, scoped per user
+│   │   ├── handlers.ts                      /api/drafts logic (auth, validation, ownership)
+│   │   └── deps.ts                          picks the backend and the session user (server-only)
+│   ├── firebase/admin.ts                    Firebase Admin SDK from env vars (server-only)
+│   ├── session-user.ts                      signed-in user's Google id from the session cookie
+│   ├── agent-text.ts                        reads the user's request from the chat
 │   ├── gmail/
 │   │   ├── client.ts                        getGmail(): session → Gmail client; auth errors → 401
 │   │   ├── messages.ts                      list, detail, mark read/unread
@@ -468,8 +568,10 @@ The code is split by layer: `app/` for pages and API routes, `components/` for t
 │   └── types.ts                             shared types (emails, filters, folders)
 ├── public/                                  default static SVG assets
 ├── store/mail-store.ts                      Zustand store: the shared UI state
-├── tests/                                   Vitest unit tests: query, mime, parse
-├── auth.ts                                  Auth.js config: Google provider, scopes, JWT callbacks
+├── scripts/check-firestore.mjs             npm run check:firestore
+├── tests/                                   Vitest tests: query, mime, parse, AI draft history
+├── auth.ts                                  Auth.js config: Google provider, scopes, JWT callbacks (stores googleId)
+├── firestore.rules · firebase.json          Firestore rules: deny all direct client access
 ├── .env.example                             names of the required environment variables
 ├── .gitignore
 ├── eslint.config.mjs · next.config.ts · postcss.config.mjs · tsconfig.json · vitest.config.ts
@@ -511,6 +613,7 @@ Versions are the installed versions from `package-lock.json`. Packages marked **
 | `googleapis` | 173.0.0 | Google's official client for the Gmail API: list, get, modify, send, history. | Typed Gmail v1 methods and `gmail_v1` types keep request and response shapes type-checked. |
 | `next-auth` | 5.0.0-beta.31 | "Sign in with Google" and the encrypted session cookie (Auth.js v5). | Supports Next 16, includes a Google provider, and keeps Google's access and refresh tokens in an encrypted httpOnly cookie that browser JavaScript can't read. |
 | `sanitize-html` | 2.17.5 | Strips dangerous markup from incoming HTML emails. | Emails come from strangers. An allowlist applied on the server blocks script injection while keeping normal formatting. |
+| `firebase-admin` | 13.10.0 | Server-side access to Firestore for the AI draft history. | Runs only in API routes with a service account, so the browser needs no Firebase config and Firestore rules can deny all client access. |
 | `server-only` | 0.0.1 | Makes the build fail if a server file is imported into browser code. | `lib/gmail/client.ts` and `lib/google-token.ts` handle tokens and secrets. If they were ever pulled into browser code, the build fails instead of leaking them. |
 
 **UI state and data**

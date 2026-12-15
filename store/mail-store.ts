@@ -25,7 +25,20 @@ interface ComposeState {
   /** True while the typewriter fill animation is running (assistant compose) */
   animating: boolean;
   replyTo?: ReplyContext;
+  /** Firestore AI-history record this draft is linked to (autosaved) */
+  aiDraftId?: string;
+  /** Matching real draft in Gmail, once "Save to Gmail" was used */
+  gmailDraftId?: string;
 }
+
+/** Links a compose session to its saved copies. */
+export interface ComposeLinks {
+  aiDraftId?: string;
+  gmailDraftId?: string;
+}
+
+/** Main area: the Gmail mailbox, or the AI draft history. */
+export type MainView = "mail" | "aiDrafts";
 
 interface MailStore {
   /** Active filters — includes the current folder */
@@ -36,6 +49,9 @@ interface MailStore {
   historyId: string | null;
   /** Whether the embedded assistant panel is visible */
   assistantOpen: boolean;
+  view: MainView;
+  /** Search text in the AI draft history view */
+  draftQuery: string;
 
   toggleAssistant: () => void;
   navigate: (folder: MailFolder) => void;
@@ -43,7 +59,14 @@ interface MailStore {
   clearFilters: () => void;
   openEmail: (id: string) => void;
   closeEmail: () => void;
-  openCompose: (draft?: Partial<ComposeDraft>, replyTo?: ReplyContext) => void;
+  openCompose: (
+    draft?: Partial<ComposeDraft>,
+    replyTo?: ReplyContext,
+    links?: ComposeLinks
+  ) => void;
+  setComposeLinks: (links: ComposeLinks) => void;
+  showAiDrafts: (query?: string) => void;
+  setDraftQuery: (query: string) => void;
   updateDraft: (partial: Partial<ComposeDraft>) => void;
   setComposeAnimating: (animating: boolean) => void;
   setComposeMinimized: (minimized: boolean) => void;
@@ -57,15 +80,18 @@ export const useMailStore = create<MailStore>()((set) => ({
   compose: { open: false, minimized: false, draft: EMPTY_DRAFT, animating: false },
   historyId: null,
   assistantOpen: true,
+  view: "mail",
+  draftQuery: "",
 
   toggleAssistant: () => set((s) => ({ assistantOpen: !s.assistantOpen })),
 
   navigate: (folder) =>
-    set({ filters: { folder }, openEmailId: null }),
+    set({ filters: { folder }, openEmailId: null, view: "mail" }),
 
   setFilters: (partial) =>
     set((s) => ({
       filters: { ...s.filters, ...partial },
+      view: "mail",
       // A new search should show the list, not a stale open email.
       openEmailId: null,
     })),
@@ -73,11 +99,11 @@ export const useMailStore = create<MailStore>()((set) => ({
   clearFilters: () =>
     set((s) => ({ filters: { folder: s.filters.folder } })),
 
-  openEmail: (id) => set({ openEmailId: id }),
+  openEmail: (id) => set({ openEmailId: id, view: "mail" }),
 
   closeEmail: () => set({ openEmailId: null }),
 
-  openCompose: (draft, replyTo) =>
+  openCompose: (draft, replyTo, links) =>
     set({
       compose: {
         open: true,
@@ -85,8 +111,22 @@ export const useMailStore = create<MailStore>()((set) => ({
         draft: { ...EMPTY_DRAFT, ...draft },
         animating: false,
         replyTo,
+        aiDraftId: links?.aiDraftId,
+        gmailDraftId: links?.gmailDraftId,
       },
     }),
+
+  setComposeLinks: (links) =>
+    set((s) => ({ compose: { ...s.compose, ...links } })),
+
+  showAiDrafts: (query) =>
+    set((s) => ({
+      view: "aiDrafts",
+      draftQuery: query ?? s.draftQuery,
+      openEmailId: null,
+    })),
+
+  setDraftQuery: (draftQuery) => set({ draftQuery }),
 
   updateDraft: (partial) =>
     set((s) => ({

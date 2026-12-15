@@ -12,6 +12,8 @@ export interface SendPayload {
   threadId?: string;
   inReplyTo?: string;
   references?: string;
+  /** If this draft was saved to Gmail, that Gmail draft is removed after sending */
+  gmailDraftId?: string;
 }
 
 export function useSendEmail() {
@@ -42,5 +44,6 @@ export function draftToPayload(): SendPayload {
     threadId: compose.replyTo?.threadId,
     inReplyTo: compose.replyTo?.inReplyTo,
     references: compose.replyTo?.references,
+    gmailDraftId: compose.gmailDraftId,
   };
 }

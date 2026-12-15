@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
+import { messageText } from "@/lib/agent-text";
 
 /**
  * Voice input + spoken replies for the assistant, using the browser's
@@ -56,21 +57,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   "audio-capture": "No microphone found.",
   network: "Speech recognition needs an internet connection.",
 };
-
-/** Pulls plain text out of an assistant message's content. */
-function messageText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((part) =>
-        part && typeof part === "object" && "text" in part
-          ? String((part as { text: unknown }).text ?? "")
-          : ""
-      )
-      .join(" ");
-  }
-  return "";
-}
 
 /** Strips markdown so the speech engine doesn't read out symbols. */
 function forSpeech(text: string): string {

@@ -131,6 +131,7 @@ The app needs 4 values in the file **`.env.local`**:
 | `AUTH_SECRET` | Locks your login cookie | Any long random text, or run `npx auth secret` |
 | `AUTH_GOOGLE_ID` | Lets the app use Google sign-in | Google Cloud (see Step 3) |
 | `AUTH_GOOGLE_SECRET` | Same as above | Google Cloud (see Step 3) |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Optional: saves the history of AI-written drafts | Firebase console, service account key (see "AI draft history" in the README) |
 | `GOOGLE_API_KEY` | Lets the app use the AI (Gemini) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (free tier available). Paste the whole key exactly as shown. |
 
 ### Step 3: Set up Google (one time, about 10 minutes)

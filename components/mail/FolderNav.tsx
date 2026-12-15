@@ -6,6 +6,8 @@ import { InboxIcon, PencilIcon, SendIcon } from "./icons";
 
 export function FolderNav() {
   const folder = useMailStore((s) => s.filters.folder);
+  const view = useMailStore((s) => s.view);
+  const showAiDrafts = useMailStore((s) => s.showAiDrafts);
   const navigate = useMailStore((s) => s.navigate);
   const openCompose = useMailStore((s) => s.openCompose);
 
@@ -22,17 +24,29 @@ export function FolderNav() {
       <FolderButton
         label="Inbox"
         folder="inbox"
-        active={folder === "inbox"}
+        active={view === "mail" && folder === "inbox"}
         onSelect={navigate}
         icon={<InboxIcon />}
       />
       <FolderButton
         label="Sent"
         folder="sent"
-        active={folder === "sent"}
+        active={view === "mail" && folder === "sent"}
         onSelect={navigate}
         icon={<SendIcon />}
       />
+      <button
+        onClick={() => showAiDrafts()}
+        className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition ${
+          view === "aiDrafts"
+            ? "bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+            : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+        }`}
+        title="Drafts the assistant has written for you"
+      >
+        <span aria-hidden className="w-4 text-center">✦</span>
+        AI drafts
+      </button>
     </nav>
   );
 }

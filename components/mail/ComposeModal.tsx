@@ -2,6 +2,7 @@
 
 import { useMailStore } from "@/store/mail-store";
 import { draftToPayload, useSendEmail } from "@/hooks/use-send";
+import { useHistoryAutosave, useSaveToGmail } from "@/hooks/use-compose-saving";
 import { ExpandIcon, MinimizeIcon, SendIcon, XIcon } from "./icons";
 
 /**
@@ -18,6 +19,8 @@ export function ComposeModal() {
   const setComposeMinimized = useMailStore((s) => s.setComposeMinimized);
   const assistantOpen = useMailStore((s) => s.assistantOpen);
   const send = useSendEmail();
+  const autosave = useHistoryAutosave();
+  const saveToGmail = useSaveToGmail();
 
   if (!compose.open) return null;
 
@@ -127,7 +130,7 @@ export function ComposeModal() {
         />
       </div>
 
-      <div className="flex items-center justify-between border-t border-zinc-100 px-4 py-3 dark:border-zinc-800">
+      <div className="flex items-center border-t border-zinc-100 px-4 py-3 dark:border-zinc-800">
         <button
           onClick={onSend}
           disabled={send.isPending || !compose.draft.to.trim()}
@@ -136,14 +139,47 @@ export function ComposeModal() {
           <SendIcon />
           {send.isPending ? "Sending…" : "Send"}
         </button>
-        {send.isError && (
-          <span className="text-xs text-red-500">
-            {send.error instanceof Error ? send.error.message : "Send failed"}
-          </span>
-        )}
-        {compose.replyTo && !send.isError && (
-          <span className="text-xs text-zinc-400">Replying in thread</span>
-        )}
+        <button
+          onClick={() => saveToGmail.mutate()}
+          disabled={saveToGmail.isPending || compose.animating}
+          className="ml-2 rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-600 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          title="Save this message as a draft in your Gmail account"
+        >
+          {saveToGmail.isPending
+            ? "Saving…"
+            : compose.gmailDraftId
+              ? "Update Gmail draft"
+              : "Save to Gmail Drafts"}
+        </button>
+        <div className="ml-auto flex flex-col items-end gap-0.5 text-right text-xs">
+          {send.isError && (
+            <span className="text-red-500">
+              {send.error instanceof Error ? send.error.message : "Send failed"}
+            </span>
+          )}
+          {saveToGmail.isError && (
+            <span className="text-red-500">
+              {saveToGmail.error instanceof Error
+                ? saveToGmail.error.message
+                : "Could not save to Gmail"}
+            </span>
+          )}
+          {compose.gmailDraftId && !saveToGmail.isError && (
+            <span className="text-emerald-600 dark:text-emerald-400">Saved in Gmail Drafts</span>
+          )}
+          {autosave !== "off" && (
+            <span className={autosave === "error" ? "text-red-500" : "text-zinc-400"}>
+              {autosave === "saving"
+                ? "Saving to AI history…"
+                : autosave === "error"
+                  ? "AI history not saved"
+                  : "Saved in AI history"}
+            </span>
+          )}
+          {compose.replyTo && !send.isError && (
+            <span className="text-zinc-400">Replying in thread</span>
+          )}
+        </div>
       </div>
     </div>
   );

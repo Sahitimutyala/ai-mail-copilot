@@ -11,6 +11,8 @@ interface SendBody {
   threadId?: string;
   inReplyTo?: string;
   references?: string;
+  /** A Gmail draft of this same message, deleted once it has been sent */
+  gmailDraftId?: string;
 }
 
 /** POST /api/mail/send */
@@ -40,6 +42,15 @@ export async function POST(req: NextRequest) {
       userId: "me",
       requestBody: { raw, threadId: payload.threadId },
     });
+
+    if (payload.gmailDraftId) {
+      // The message is sent; don't leave its saved copy behind in Drafts.
+      await gmail.users.drafts
+        .delete({ userId: "me", id: payload.gmailDraftId })
+        .catch((error) =>
+          console.warn("[mail] could not remove sent Gmail draft:", error?.message)
+        );
+    }
 
     return NextResponse.json({ id: res.data.id, threadId: res.data.threadId });
   } catch (error) {

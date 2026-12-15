@@ -27,6 +27,7 @@ export function AssistantContext({
   const filters = useMailStore((s) => s.filters);
   const openEmailId = useMailStore((s) => s.openEmailId);
   const compose = useMailStore((s) => s.compose);
+  const view = useMailStore((s) => s.view);
   const { data: list } = useEmailList();
   const { data: openEmail } = useEmailDetail(openEmailId);
 
@@ -45,6 +46,7 @@ export function AssistantContext({
     description:
       "Current mailbox view: folder, active filters, and whether an email is open",
     value: asJson({
+      view: view === "aiDrafts" ? "AI draft history" : "mailbox",
       folder: filters.folder,
       filters,
       filtersInWords: describeFilters(filters),

@@ -8,6 +8,18 @@ A short map of how Mail Copilot works and where the AI fits in. For the full wal
 
 You ask for something in words (typed or spoken). Gemini picks an *app action* such as "apply these filters" or "open this email". That action runs **in your browser** and changes the UI state. The app's ordinary code then fetches the mail from Gmail. You see the screen change, which is the point.
 
+## How it's connected
+
+The app talks to three Google services. Each has its own keys in `.env.local`, which is gitignored and never uploaded.
+
+| Connection | What it's for | How it connects | Keys |
+|---|---|---|---|
+| **Google sign-in and Gmail** | Reading, searching and sending mail, and Gmail drafts | OAuth: you click "Sign in with Google" and approve Gmail access. Google returns an access token (about 1 hour) and a refresh token, kept in an encrypted cookie. The server uses them to call the Gmail API as you | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` (the OAuth client from Google Cloud), `AUTH_SECRET` (encrypts the cookie) |
+| **Gemini** | Understanding requests and choosing tools | The server sends the prompt, tools and context to Gemini 3.5 Flash with an API key | `GOOGLE_API_KEY` (from Google AI Studio) |
+| **Firebase Firestore** | Storing AI draft history | The server signs in as a *service account* (a robot account) with the Firebase Admin SDK. Browsers have no access at all | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (from Firebase → Project settings → Service accounts) |
+
+All three are reached **only from the server** (Next.js API routes). The browser never holds a Google token, the Gemini key or the Firebase key.
+
 ## One request, start to finish
 
 Example: *"show unread emails from Sarah"*
@@ -29,7 +41,7 @@ Example: *"show unread emails from Sarah"*
 **AI**
 - **The model:** Gemini 3.5 Flash, run by CopilotKit's `BuiltInAgent` on the server. It runs at temperature 0.2 with up to 10 steps per request. See `app/api/copilotkit/[[...path]]/route.ts`.
 - **The rules:** a system prompt in the same file. It says which tool to use when, never to send without confirmation, and never to claim an action it didn't take.
-- **The hands (tools):** 10 tools in `components/assistant/AssistantTools.tsx`: `applyFilters`, `clearFilters`, `openEmail`, `navigate`, `markRead`, `composeEmail`, `updateComposeDraft`, `replyToEmail`, `forwardEmail`, plus `sendEmail`.
+- **The hands (tools):** 11 tools in `components/assistant/AssistantTools.tsx`: `applyFilters`, `clearFilters`, `openEmail`, `navigate`, `markRead`, `composeEmail`, `updateComposeDraft`, `replyToEmail`, `forwardEmail`, `showDraftHistory`, plus `sendEmail`.
 - **The eyes (context):** `components/assistant/AssistantContext.tsx` sends what is on screen with every request. That is how "reply to this" knows which email you mean.
 - **The brakes (human in the loop):** `sendEmail` shows a confirmation card and waits for your click (`ConfirmSendCard.tsx`). The AI cannot send mail on its own.
 
@@ -39,6 +51,15 @@ Example: *"show unread emails from Sarah"*
 - Turning filters into a Gmail search string: `lib/gmail/query.ts`
 - New-mail sync every 15 seconds using Gmail's `historyId`: `hooks/use-sync.ts`, `lib/gmail/sync.ts`
 - Voice input and read-aloud: the browser's Web Speech API (`VoiceControl.tsx`), not an LLM
+
+## AI draft history (Firestore)
+
+Every draft the AI writes is also saved to **Firestore** with the recipient, subject, text, **the request that produced it** and the date. Under **✦ AI drafts** you can search, view, delete, or **Continue editing** a draft (edits autosave back).
+
+- **Where it's stored:** `users/{googleId}/aiDrafts/{id}`. The owner id is Google's stable account id, read from the encrypted session cookie.
+- **How it's kept private:** only the server talks to Firestore (Firebase Admin SDK, `/api/drafts` routes). Each query is limited to the signed-in user's own path, and `firestore.rules` denies all direct browser access.
+- **Gmail is separate:** a real Gmail draft is still saved only through the Gmail API (**Save to Gmail Drafts** in the compose card). The history entry just remembers its `gmailDraftId`.
+- **Code:** `lib/drafts/*`, `lib/firebase/admin.ts`, `app/api/drafts/*`, `components/drafts/DraftHistory.tsx`. Setup steps are in the README under "AI draft history (Firestore)".
 
 ## Why it's built this way
 
@@ -55,6 +76,7 @@ Example: *"show unread emails from Sarah"*
 | Auth | Auth.js v5 with Google OAuth |
 | Mail | Gmail API via `googleapis` |
 | State | Zustand (UI state) and React Query (server data and caching) |
+| Draft history | Firebase Firestore via the Admin SDK (server only) |
 | Styling | Tailwind CSS 4 |
 | Safety | `sanitize-html` for email HTML, `zod` for tool inputs |
 | Tests | Vitest (`npm test`) |
@@ -68,3 +90,4 @@ Set these in `.env.local`, then run `npm run dev`:
 | `AUTH_SECRET` | Encrypts the login cookie (`npx auth secret`) |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Google OAuth client. The redirect URI is `http://localhost:3000/api/auth/callback/google` |
 | `GOOGLE_API_KEY` | Gemini key from aistudio.google.com/apikey |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firestore draft history (service account). Check with `npm run check:firestore` |

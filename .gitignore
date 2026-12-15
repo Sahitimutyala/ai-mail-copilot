@@ -57,3 +57,11 @@ AGENTS.md
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# firebase: service-account keys must never be committed
+*-firebase-adminsdk-*.json
+service-account*.json
+serviceAccount*.json
+.firebase/
+firebase-debug.log
+firestore-debug.log

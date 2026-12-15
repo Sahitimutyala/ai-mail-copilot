@@ -1,6 +1,6 @@
 "use client";
 
-import { useFrontendTool } from "@copilotkit/react-core/v2";
+import { useAgent, useFrontendTool } from "@copilotkit/react-core/v2";
 import { useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useMailStore } from "@/store/mail-store";
@@ -11,6 +11,9 @@ import { fetchEmailDetail, fetchEmailList } from "@/hooks/use-mailbox";
 import { fetchJson } from "@/lib/fetch-json";
 import type { EmailListResponse, Filters, MailFolder } from "@/lib/types";
 import { typeIntoCompose } from "./typewriter";
+import { lastUserPrompt } from "@/lib/agent-text";
+import { AI_DRAFTS_KEY, createAiDraft } from "@/hooks/use-ai-drafts";
+import type { AiDraftKind } from "@/lib/drafts/schema";
 
 /**
  * Every lever the assistant can pull. Handlers run IN THE BROWSER and only
@@ -20,6 +23,35 @@ import { typeIntoCompose } from "./typewriter";
  */
 export function AssistantTools() {
   const queryClient = useQueryClient();
+  const { agent } = useAgent();
+
+  /**
+   * Saves the draft now in the compose card to the Firestore AI history,
+   * with the user's request as its prompt, and links the card to that record
+   * (further edits autosave there, see ComposeModal). History is a side
+   * record: if it fails, the draft itself is untouched.
+   */
+  const recordAiDraft = async (kind: AiDraftKind): Promise<string> => {
+    const { compose, setComposeLinks } = useMailStore.getState();
+    if (!compose.open) return "";
+    try {
+      const saved = await createAiDraft({
+        ...compose.draft,
+        kind,
+        prompt: lastUserPrompt(agent.messages),
+        replyTo: compose.replyTo ?? null,
+      });
+      // Only link if the same compose session is still open.
+      if (useMailStore.getState().compose.open) {
+        setComposeLinks({ aiDraftId: saved.id });
+      }
+      queryClient.invalidateQueries({ queryKey: AI_DRAFTS_KEY });
+      return " Saved to the AI draft history.";
+    } catch (error) {
+      console.warn("AI draft history: save failed", error);
+      return " (Draft history could not be saved.)";
+    }
+  };
 
   /** Fetches through the React Query cache, so the UI and the AI share data. */
   const fetchListCached = (filters: Filters): Promise<EmailListResponse> => {
@@ -50,7 +82,8 @@ export function AssistantTools() {
     }),
     handler: async (draft) => {
       await typeIntoCompose(draft, { fresh: true });
-      return "Compose window is open and filled. The user reviews it and clicks Send themselves.";
+      const saved = await recordAiDraft("compose");
+      return `Compose window is open and filled. The user reviews it and clicks Send themselves.${saved}`;
     },
   });
 
@@ -69,7 +102,10 @@ export function AssistantTools() {
         return "No compose window is open — use composeEmail instead.";
       }
       await typeIntoCompose(partial, { fresh: false });
-      return "Draft updated.";
+      // A linked draft autosaves its changes; an unlinked one (written by
+      // hand, now edited by the AI) becomes a new history entry.
+      if (useMailStore.getState().compose.aiDraftId) return "Draft updated.";
+      return `Draft updated.${await recordAiDraft("compose")}`;
     },
   });
 
@@ -163,7 +199,8 @@ export function AssistantTools() {
             : undefined,
         }
       );
-      return `Reply to "${original.subject}" is drafted. The user reviews and clicks Send.`;
+      const saved = await recordAiDraft("reply");
+      return `Reply to "${original.subject}" is drafted. The user reviews and clicks Send.${saved}`;
     },
   });
 
@@ -188,7 +225,26 @@ export function AssistantTools() {
         },
         { fresh: true }
       );
-      return `Forward of "${original.subject}" is drafted to ${to}.`;
+      const saved = await recordAiDraft("forward");
+      return `Forward of "${original.subject}" is drafted to ${to}.${saved}`;
+    },
+  });
+
+  useFrontendTool({
+    name: "showDraftHistory",
+    description:
+      "Show the user's history of AI-generated drafts (saved in the app), optionally searched. Use when they ask for previous/old/saved AI drafts.",
+    parameters: z.object({
+      query: z
+        .string()
+        .optional()
+        .describe("Words to search for in recipient, subject, body or original request"),
+    }),
+    handler: async ({ query }) => {
+      useMailStore.getState().showAiDrafts(query ?? "");
+      return query
+        ? `Draft history is open, searching for "${query}".`
+        : "Draft history is open.";
     },
   });
 

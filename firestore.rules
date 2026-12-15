@@ -1,0 +1,19 @@
+rules_version = '2';
+
+// AI Mail Copilot: Firestore security rules.
+//
+// All draft-history reads and writes go through the app's own server
+// (Next.js API routes using the Firebase Admin SDK), which checks the
+// signed-in user and only touches users/{theirGoogleId}/aiDrafts/*.
+// The Admin SDK is not subject to these rules.
+//
+// Browsers never talk to Firestore directly, so every direct client
+// request is denied. Nobody can read or write anyone's drafts with the
+// web SDK, even with the project id.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
