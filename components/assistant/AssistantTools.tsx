@@ -5,14 +5,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useMailStore } from "@/store/mail-store";
 import { buildGmailQuery, describeFilters } from "@/lib/gmail/query";
-import { forwardSubject, replySubject } from "@/lib/gmail/mime";
+import { forwardSubject, replyFields } from "@/lib/gmail/mime";
 import { forwardQuote } from "@/lib/format";
 import { fetchEmailDetail, fetchEmailList } from "@/hooks/use-mailbox";
 import { fetchJson } from "@/lib/fetch-json";
 import type { EmailListResponse, Filters, MailFolder } from "@/lib/types";
 import { typeIntoCompose } from "./typewriter";
 import { lastUserPrompt } from "@/lib/agent-text";
-import { AI_DRAFTS_KEY, createAiDraft } from "@/hooks/use-ai-drafts";
+import { recordComposeAsAiDraft } from "@/hooks/use-ai-drafts";
+import { replySuggestionsQuery, summaryQuery } from "@/hooks/use-email-ai";
 import type { AiDraftKind } from "@/lib/drafts/schema";
 
 /**
@@ -32,25 +33,15 @@ export function AssistantTools() {
    * record: if it fails, the draft itself is untouched.
    */
   const recordAiDraft = async (kind: AiDraftKind): Promise<string> => {
-    const { compose, setComposeLinks } = useMailStore.getState();
-    if (!compose.open) return "";
-    try {
-      const saved = await createAiDraft({
-        ...compose.draft,
-        kind,
-        prompt: lastUserPrompt(agent.messages),
-        replyTo: compose.replyTo ?? null,
-      });
-      // Only link if the same compose session is still open.
-      if (useMailStore.getState().compose.open) {
-        setComposeLinks({ aiDraftId: saved.id });
-      }
-      queryClient.invalidateQueries({ queryKey: AI_DRAFTS_KEY });
-      return " Saved to the AI draft history.";
-    } catch (error) {
-      console.warn("AI draft history: save failed", error);
-      return " (Draft history could not be saved.)";
-    }
+    if (!useMailStore.getState().compose.open) return "";
+    const saved = await recordComposeAsAiDraft(
+      queryClient,
+      kind,
+      lastUserPrompt(agent.messages)
+    );
+    return saved
+      ? " Saved to the AI draft history."
+      : " (Draft history could not be saved.)";
   };
 
   /** Fetches through the React Query cache, so the UI and the AI share data. */
@@ -168,6 +159,74 @@ export function AssistantTools() {
     },
   });
 
+  /**
+   * Opens the email (so the user sees the AI card appear on it) and returns
+   * its details, or a message for the model if nothing can be opened.
+   */
+  const openForAi = async (emailId?: string) => {
+    const id = emailId ?? useMailStore.getState().openEmailId;
+    if (!id) return null;
+    if (useMailStore.getState().openEmailId !== id) {
+      useMailStore.getState().openEmail(id);
+    }
+    return detailCached(id);
+  };
+
+  const aiFailure = (error: unknown) =>
+    error instanceof Error ? error.message : "The AI request failed.";
+
+  useFrontendTool({
+    name: "summarizeEmail",
+    description:
+      'Summarise an email conversation (the open one if emailId is omitted): "summarise this", "what is this email about", "TL;DR". Reads the WHOLE thread, not just the preview in your context. The summary card also appears on screen.',
+    parameters: z.object({
+      emailId: z.string().optional().describe("The Gmail message id"),
+    }),
+    handler: async ({ emailId }) => {
+      try {
+        const email = await openForAi(emailId);
+        if (!email) return "No email is open — open one first or provide an emailId.";
+        // Same cache as the ✦ Summarise button, so the card shows it too.
+        const s = await queryClient.fetchQuery(summaryQuery(email.threadId));
+        return JSON.stringify({
+          shownOnScreen: true,
+          subject: email.subject,
+          summary: s.summary,
+          keyPoints: s.keyPoints,
+          actionItemsForUser: s.actionItems,
+        });
+      } catch (error) {
+        return `Couldn't summarise: ${aiFailure(error)}`;
+      }
+    },
+  });
+
+  useFrontendTool({
+    name: "suggestReplies",
+    description:
+      'Get 3 different reply options for an email conversation (the open one if emailId is omitted): "how should I reply", "give me reply options". The options appear on screen for the user to click. To use one, call replyToEmail with that option\'s body (adapt it if the user asks).',
+    parameters: z.object({
+      emailId: z.string().optional().describe("The Gmail message id"),
+    }),
+    handler: async ({ emailId }) => {
+      try {
+        const email = await openForAi(emailId);
+        if (!email) return "No email is open — open one first or provide an emailId.";
+        // Same cache as the ✦ Suggest replies button, so the cards show them.
+        const options = await queryClient.fetchQuery(
+          replySuggestionsQuery(email.threadId)
+        );
+        return JSON.stringify({
+          shownOnScreen: true,
+          emailId: email.id,
+          options: options.map((o, i) => ({ number: i + 1, label: o.label, body: o.body })),
+        });
+      } catch (error) {
+        return `Couldn't suggest replies: ${aiFailure(error)}`;
+      }
+    },
+  });
+
   useFrontendTool({
     name: "replyToEmail",
     description:
@@ -180,24 +239,10 @@ export function AssistantTools() {
       const id = emailId ?? useMailStore.getState().openEmailId;
       if (!id) return "No email is open — open one first or provide an emailId.";
       const original = await detailCached(id);
+      const { draft, context } = replyFields(original);
       await typeIntoCompose(
-        {
-          to: original.replyTo ?? original.from.email,
-          subject: replySubject(original.subject),
-          body: body ?? "",
-        },
-        {
-          fresh: true,
-          replyTo: original.messageIdHeader
-            ? {
-                threadId: original.threadId,
-                inReplyTo: original.messageIdHeader,
-                references: [original.references, original.messageIdHeader]
-                  .filter(Boolean)
-                  .join(" "),
-              }
-            : undefined,
-        }
+        { ...draft, body: body ?? "" },
+        { fresh: true, replyTo: context }
       );
       const saved = await recordAiDraft("reply");
       return `Reply to "${original.subject}" is drafted. The user reviews and clicks Send.${saved}`;

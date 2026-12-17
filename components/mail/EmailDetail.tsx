@@ -4,8 +4,9 @@ import { useEffect } from "react";
 import { useEmailDetail, useMarkRead } from "@/hooks/use-mailbox";
 import { useMailStore } from "@/store/mail-store";
 import { formatFullDate, forwardQuote, initials } from "@/lib/format";
-import { forwardSubject, replySubject } from "@/lib/gmail/mime";
+import { forwardSubject, replyFields } from "@/lib/gmail/mime";
 import { ForwardIcon, ReplyIcon, XIcon } from "./icons";
+import { EmailAiPanel } from "./EmailAiPanel";
 
 export function EmailDetail({ id }: { id: string }) {
   const { data, isLoading, isError } = useEmailDetail(id);
@@ -43,22 +44,8 @@ export function EmailDetail({ id }: { id: string }) {
   }
 
   const onReply = () => {
-    openCompose(
-      {
-        // Honor Reply-To when the sender set one (support desks, newsletters).
-        to: data.replyTo ?? data.from.email,
-        subject: replySubject(data.subject),
-      },
-      data.messageIdHeader
-        ? {
-            threadId: data.threadId,
-            inReplyTo: data.messageIdHeader,
-            references: [data.references, data.messageIdHeader]
-              .filter(Boolean)
-              .join(" "),
-          }
-        : undefined
-    );
+    const { draft, context } = replyFields(data);
+    openCompose(draft, context);
   };
 
   const onForward = () => {
@@ -118,6 +105,9 @@ export function EmailDetail({ id }: { id: string }) {
           </button>
         </div>
       </div>
+
+      {/* key: fresh buttons (no automatic AI call) for each conversation */}
+      <EmailAiPanel key={data.threadId} email={data} />
 
       {data.html ? (
         // Sanitized server-side in lib/gmail/sanitize.ts before it ever reaches the client.

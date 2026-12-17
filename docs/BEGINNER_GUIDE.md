@@ -34,7 +34,7 @@ Think of the app as a restaurant:
 | **The screen you see** | The dining room | The website (built with **React** and **Next.js**) |
 | **The server** | The kitchen | Code that runs on your computer or on Vercel, talks to Gmail and to the AI, and keeps your secrets safe |
 | **Gmail** | The food supplier | Google's Gmail API, where your real emails live |
-| **Gemini** | The chef's helper | The AI model (Gemini 3.5 Flash) that reads your request and decides which steps to take |
+| **Gemini** | The chef's helper | The AI model (Gemini 3.5 Flash-Lite, with backup models if it's busy) that reads your request, decides which steps to take, and writes summaries and reply ideas |
 | **Google sign-in** | The door key | Lets the app read your Gmail with your permission |
 
 ### How one request flows
@@ -72,7 +72,8 @@ ai-mail-copilot/
 │   ├── page.tsx          ← The main page (sign-in screen or the mail app)
 │   └── api/              ← Server "endpoints" the browser calls
 │       ├── auth/         ← Google sign-in
-│       ├── copilotkit/   ← Talks to the AI (Gemini)
+│       ├── copilotkit/   ← Talks to the AI (Gemini) for the chat
+│       ├── ai/           ← Email summaries and smart replies (also Gemini)
 │       └── mail/         ← Reads and sends Gmail
 │
 ├── components/           ← The visual parts of the screen
@@ -82,6 +83,7 @@ ai-mail-copilot/
 ├── store/mail-store.ts   ← The app's memory: which folder, filters, open email, draft
 ├── hooks/                ← Code that fetches emails and checks for new mail every 15 seconds
 ├── lib/gmail/            ← Helper code for talking to Gmail
+├── lib/ai/               ← AI helpers: which models to use, summary and reply instructions
 ├── tests/                ← Automatic tests
 ├── auth.ts               ← Google sign-in settings
 └── .env.local            ← YOUR SECRET KEYS (never share or upload this)
@@ -97,7 +99,7 @@ ai-mail-copilot/
 
 ## 4. What the AI is allowed to do
 
-The AI has exactly **10 tools** and nothing else:
+The AI has exactly **13 tools** and nothing else:
 
 | Tool | What it does |
 |---|---|
@@ -108,9 +110,14 @@ The AI has exactly **10 tools** and nothing else:
 | `openEmail` | Opens an email |
 | `replyToEmail` | Starts a reply |
 | `forwardEmail` | Starts a forward |
+| `summarizeEmail` | Summarises the whole conversation (the summary also appears above the email) |
+| `suggestReplies` | Suggests 3 replies; you can then say "use the second one" |
+| `showDraftHistory` | Opens ✦ AI drafts, your history of AI-written drafts |
 | `navigate` | Switches between Inbox and Sent |
 | `markRead` | Marks emails as read or unread |
 | `sendEmail` | Asks **you** to confirm, and only sends after you click |
+
+**Two buttons do AI work without the chat:** above every open email, **✦ Summarise** gives a short summary and a to-do list, and **✦ Suggest replies** gives 3 replies. Picking a reply only opens it in the reply window, so you can edit it before you save or send it.
 
 ---
 
@@ -164,6 +171,7 @@ Google will warn that the app is **"unverified"**. That's normal for your own te
 | **"redirect_uri_mismatch"** | The Google redirect URI is wrong | It must be exactly `http://localhost:3000/api/auth/callback/google` |
 | **"Access blocked"** or "not a test user" | Your email isn't on the test list | Add it under **OAuth consent screen → Test users** |
 | **The assistant doesn't reply** / "API key not valid" | `GOOGLE_API_KEY` is missing or wrong | Create a new key in Google AI Studio, paste it with nothing extra, restart `npm run dev` |
+| **"The AI service is busy right now"** or the assistant is slow | Google's Gemini models are overloaded, or the free daily limit is used up | The app already switches between 3 models; wait a minute and click **Try again**. For heavy use, enable billing on the AI Studio key |
 | **"Another next dev server is already running"** | The app is already running | Use the one that's already open, or close it first |
 | **Logged out after about 7 days** | Google Testing mode expires logins | Just sign in again |
 | **A change to `.env.local` doesn't take effect** | The server didn't reload | Stop it (Ctrl + C) and run `npm run dev` again |

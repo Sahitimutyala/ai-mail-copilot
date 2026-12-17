@@ -2,10 +2,12 @@ import type { gmail_v1 } from "googleapis";
 import type {
   EmailDetail,
   EmailListResponse,
+  EmailThread,
   MailFolder,
 } from "@/lib/types";
 import { extractBody, headerValue, parseAddress, toEmailSummary } from "./parse";
 import { sanitizeEmailHtml } from "./sanitize";
+import { htmlToText, limitThread, stripQuoted } from "./thread-text";
 
 const LIST_HEADERS = ["From", "To", "Subject", "Date"];
 
@@ -64,6 +66,41 @@ export async function getMessageDetail(
     text,
     messageIdHeader: headerValue(headers, "Message-ID") || null,
     references: headerValue(headers, "References") || null,
+  };
+}
+
+/** A whole conversation, oldest first, reduced to plain text for the AI. */
+export async function getThread(
+  gmail: gmail_v1.Gmail,
+  threadId: string
+): Promise<EmailThread> {
+  const res = await gmail.users.threads.get({
+    userId: "me",
+    id: threadId,
+    format: "full",
+  });
+  const raw = res.data.messages ?? [];
+
+  const all = raw.map((msg) => {
+    const summary = toEmailSummary(msg);
+    const { html, text } = extractBody(msg.payload);
+    // Prefer the plain-text part; HTML-only emails get a rough conversion.
+    const body = text ?? (html ? htmlToText(html) : "");
+    return {
+      id: summary.id,
+      from: summary.from,
+      date: summary.date,
+      text: stripQuoted(body) || summary.snippet,
+    };
+  });
+
+  const { messages, omitted } = limitThread(all);
+
+  return {
+    id: threadId,
+    subject: raw[0] ? toEmailSummary(raw[0]).subject : "",
+    messages,
+    omitted,
   };
 }
 

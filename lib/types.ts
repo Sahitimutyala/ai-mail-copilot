@@ -70,3 +70,19 @@ export interface SyncResponse {
   changedIds: string[];
   fullResync: boolean;
 }
+/** One message inside a conversation, reduced to what the AI needs */
+export interface ThreadMessage {
+  id: string;
+  from: EmailAddress;
+  date: string;
+  text: string;
+}
+
+/** A whole Gmail conversation, oldest message first */
+export interface EmailThread {
+  id: string;
+  subject: string;
+  messages: ThreadMessage[];
+  /** Older messages left out to keep the AI input small */
+  omitted: number;
+}

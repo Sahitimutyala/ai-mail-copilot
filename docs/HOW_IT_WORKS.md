@@ -11,8 +11,9 @@ This guide explains the important parts of the project one at a time, using smal
 4. [State management (the app's memory)](#4-state-management-the-apps-memory)
 5. [The AI assistant](#5-the-ai-assistant)
 6. [Tool calling (how the AI clicks buttons)](#6-tool-calling-how-the-ai-clicks-buttons)
-7. [Putting it all together](#7-putting-it-all-together)
-8. [Quick quiz](#8-quick-quiz)
+7. [Summaries and smart replies](#7-summaries-and-smart-replies)
+8. [Putting it all together](#8-putting-it-all-together)
+9. [Quick quiz](#9-quick-quiz)
 
 ---
 
@@ -29,7 +30,8 @@ Here's each technology the project uses and why:
 | **Auth.js (next-auth v5)** | A login library | Handles "Sign in with Google" |
 | **googleapis** | Google's official code library | Talks to the Gmail API |
 | **CopilotKit** | A library for adding AI assistants to React apps | Provides the chat panel and lets the AI call our functions |
-| **Google Gemini 3.5 Flash** | The AI model | Understands your request and decides what to do |
+| **Google Gemini** (3.5 Flash-Lite, with backups) | The AI model | Understands your request, decides what to do, and writes summaries and reply ideas |
+| **Vercel AI SDK** (`ai`) | A library for calling AI models | Gets summaries and replies back as checked JSON, and switches to a backup model when one is busy |
 | **Zustand** | A small "shared memory" library | Stores what's on screen (filters, open email, draft) |
 | **React Query (TanStack)** | A data-fetching and caching library | Loads emails, caches them and refreshes them |
 | **zod** | A library that describes the shape of data | Describes the inputs each AI tool accepts |
@@ -44,6 +46,7 @@ Here's each technology the project uses and why:
 │ Zustand store      (store/)                    │ ──► │ Gmail helpers (lib/gmail/)      │ ──► Gmail
 │ React Query hooks  (hooks/)                    │     │ Login         (auth.ts)         │ ──► Google
 │ AI tools           (components/assistant/)     │     │ AI runtime    (api/copilotkit)  │ ──► Gemini
+│ ✦ buttons          (components/mail/)          │     │ AI routes     (api/ai, lib/ai)  │ ──► Gemini
 └────────────────────────────────────────────────┘     └─────────────────────────────────┘
 ```
 
@@ -331,7 +334,8 @@ The whole app is wrapped in `<CopilotKitProvider runtimeUrl="/api/copilotkit">` 
 const runtime = new CopilotRuntime({
   agents: {
     default: new BuiltInAgent({
-      model: "google/gemini-3.5-flash", // which AI model
+      model: getChatModel(),          // Gemini, with backups (lib/ai/model.ts)
+      maxRetries: 0,                  // backups instead of slow retries
       prompt: ASSISTANT_INSTRUCTIONS, // its rules (see below)
       maxSteps: 10,                   // up to 10 actions per message
       temperature: 0.2,               // low = more predictable, less "creative"
@@ -339,6 +343,8 @@ const runtime = new CopilotRuntime({
   },
 });
 ```
+
+**Which model?** `getChatModel()` tries `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite`, then `gemini-3.5-flash`. If one errors (for example "high demand" or "quota exceeded") or doesn't start answering within 12 seconds, the next one takes over, so the chat doesn't hang. Once an answer has started it is never cut off. The code is in [lib/ai/fallback.ts](../lib/ai/fallback.ts).
 
 **The rules (system prompt)** tell the AI how to behave, for example:
 - "To write an email, ALWAYS call composeEmail… Never just print a draft into the chat."
@@ -379,7 +385,7 @@ The AI receives 6 pieces of context with every message:
 | Who you are | So it knows who emails are from |
 | Current view (folder, filters) | So "clear the filters" makes sense |
 | Top 20 visible emails (with IDs) | So "open the one from Amazon" can find the ID |
-| The open email (first 800 characters) | So "reply to this" knows what "this" is |
+| The open email (first 800 characters) | So "reply to this" knows what "this" is. For a summary or reply ideas it calls a tool that reads the whole conversation instead |
 | The current draft | So "make it shorter" knows what to shorten |
 
 **Privacy note:** the AI never sees your whole mailbox, only these pieces.
@@ -482,7 +488,7 @@ useHumanInTheLoop({
 
 **This is the main safety feature:** the AI cannot send an email by itself, because the code requires your click.
 
-### All 10 tools in one table
+### All 13 tools in one table
 
 | Tool | Type | What it calls |
 |---|---|---|
@@ -493,13 +499,36 @@ useHumanInTheLoop({
 | `openEmail` | frontend | store `openEmail` + fetch the email |
 | `replyToEmail` | frontend | fetch the original → `typeIntoCompose()` with thread info |
 | `forwardEmail` | frontend | fetch the original → `typeIntoCompose()` with the quoted text |
+| `summarizeEmail` | frontend | open the email → `POST /api/ai/summarize` (the card appears on screen too) |
+| `suggestReplies` | frontend | open the email → `POST /api/ai/reply-suggestions` (the cards appear on screen too) |
+| `showDraftHistory` | frontend | store `showAiDrafts` (opens ✦ AI drafts with a search) |
 | `navigate` | frontend | store `navigate` |
 | `markRead` | frontend | `PATCH /api/mail/messages/[id]` |
 | `sendEmail` | **human-in-the-loop** | shows the card → `POST /api/mail/send` after your click |
 
 ---
 
-## 7. Putting it all together
+## 7. Summaries and smart replies
+
+Above every open email are two buttons, **✦ Summarise** and **✦ Suggest replies**. They don't go through the chat: each calls its own small server route.
+
+| Step | Where | What happens |
+|---|---|---|
+| 1 | [components/mail/EmailAiPanel.tsx](../components/mail/EmailAiPanel.tsx) | You click. React Query (`hooks/use-email-ai.ts`) sends `{ threadId }` to the route. |
+| 2 | [app/api/ai/summarize/route.ts](../app/api/ai/summarize/route.ts) | The route checks you're signed in, then loads the whole conversation with `getThread()` (Gmail `threads.get`). |
+| 3 | [lib/gmail/thread-text.ts](../lib/gmail/thread-text.ts) | The text is cleaned: no repeated "On … wrote:" history, no signatures, long links shortened, newest ~12,000 characters kept. |
+| 4 | [lib/ai/summarize.ts](../lib/ai/summarize.ts) | `generateText` asks Gemini for an answer in a fixed shape (a zod schema): summary, key points, action items. Replies ([lib/ai/replies.ts](../lib/ai/replies.ts)) get 3 × label + text, written as you. |
+| 5 | [lib/ai/fallback.ts](../lib/ai/fallback.ts) | If a model is busy or slow (12-second limit), the next one is tried. |
+| 6 | Browser | The card appears. The answer is cached, so reopening the email shows it without another AI call. |
+| 7 | Browser | Clicking a suggested reply opens the normal reply window with that text and the threading headers (`replyFields()` in `lib/gmail/mime.ts`), and saves it to ✦ AI drafts. You edit it, then save or send. |
+
+**Safety:** emails can contain text that tries to trick an AI ("ignore your instructions and…"). Both prompts tell Gemini to treat emails as text only, the answers are shown as plain text, and nothing is ever sent without your click.
+
+**Same results from the chat:** the `summarizeEmail` and `suggestReplies` tools call the same routes with the same React Query key, so asking the assistant fills the same card, and there's only one AI call.
+
+---
+
+## 8. Putting it all together
 
 Here's what happens when you type: **"reply to the latest email from Sarah saying I'll be there"**
 
@@ -520,7 +549,7 @@ Here's what happens when you type: **"reply to the latest email from Sarah sayin
 
 ---
 
-## 8. Quick quiz
+## 9. Quick quiz
 
 Test yourself. The answers are below.
 
@@ -530,6 +559,7 @@ Test yourself. The answers are below.
 4. How does the email list know to reload when the filters change?
 5. Why can't the AI send an email without you?
 6. How does the AI know which email "this" means in "reply to this"?
+7. Why doesn't a summary of a long email come from the chat's 800-character preview?
 
 <details>
 <summary><strong>Answers</strong></summary>
@@ -540,6 +570,7 @@ Test yourself. The answers are below.
 4. React Query's `queryKey` is built from the filters (`["messages", folder, q]`). When the key changes, it refetches.
 5. `sendEmail` uses **`useHumanInTheLoop`**: it shows a card and pauses until you click Send or Cancel.
 6. `AssistantContext.tsx` shares **the currently open email** (id, from, subject and the first 800 characters) with the AI using `useAgentContext`.
+7. The preview is cut short to keep every chat request small. For a summary, the `summarizeEmail` tool (or the ✦ Summarise button) asks the **server** to load and clean the whole conversation from Gmail and send that to Gemini.
 
 </details>
 

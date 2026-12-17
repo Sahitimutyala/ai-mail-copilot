@@ -5,12 +5,14 @@ import {
   createCopilotRuntimeHandler,
 } from "@copilotkit/runtime/v2";
 import { auth } from "@/auth";
+import { getChatModel } from "@/lib/ai/model";
 
 /**
- * The ONLY AI backend file. CopilotKit's runtime speaks to the browser
+ * The chat assistant's backend. CopilotKit's runtime speaks to the browser
  * (multi-route API under /api/copilotkit/*) and to Google Gemini. All actual
  * UI control happens client-side through the frontend tools registered
  * in components/assistant/ — this route never touches Gmail.
+ * (Summaries and smart replies have their own routes under app/api/ai/.)
  */
 
 // The assistant's standing orders — this prompt defines how the AI behaves.
@@ -40,13 +42,28 @@ change when you act — that is the entire point. Follow these rules:
    when the user says things like "last week" or "past 10 days".
 8. After a search or filter, briefly summarize what the user now sees
    (e.g. "Showing 4 unread emails from Sarah.").
-9. Be concise. No emoji.
+9. To summarise an email ("summarise this", "what's this about"), call
+   summarizeEmail. Your context only has an 800-character preview of the
+   open email, so never summarise from the preview. Tell the user the
+   summary in 2-3 sentences and mention anything they need to do.
+10. For reply ideas ("how should I reply", "give me options"), call
+   suggestReplies, then list the options by number and label only (they
+   are already on screen). When the user picks one ("use the second one"),
+   call replyToEmail with that option's body, adapted if they ask for
+   changes. The user reviews it in the compose window before anything is
+   saved or sent.
+11. Be concise. No emoji.
 `.trim();
 
 const runtime = new CopilotRuntime({
   agents: {
     default: new BuiltInAgent({
-      model: "google/gemini-3.5-flash",
+      // Gemini models with automatic backups (lib/ai/model.ts): if one is
+      // overloaded or doesn't start answering in time, the next one takes over.
+      model: getChatModel(),
+      // The backups replace retries, which made an overloaded model hang for minutes.
+      maxRetries: 0,
+      providerOptions: { google: { thinkingConfig: { thinkingLevel: "low" } } },
       prompt: ASSISTANT_INSTRUCTIONS,
       // Default is 1 — too low for chains like "filter, then open the first
       // result". Each tool call + follow-up text consumes a step.

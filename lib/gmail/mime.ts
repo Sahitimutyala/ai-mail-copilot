@@ -8,6 +8,8 @@
  *  3. A matching "Re: " subject
  */
 
+import type { EmailDetail, ReplyContext } from "@/lib/types";
+
 export interface MimeOptions {
   to: string;
   cc?: string;
@@ -58,6 +60,34 @@ export function encodeSubject(subject: string): string {
 /** "Re: " prefixing that doesn't stack ("Re: Re: ..."). */
 export function replySubject(subject: string): string {
   return /^re:/i.test(subject.trim()) ? subject : `Re: ${subject}`;
+}
+
+/**
+ * Everything needed to reply to an email: recipient (honoring Reply-To,
+ * used by support desks and newsletters), "Re:" subject, and the threading
+ * headers so Gmail keeps the reply in the same conversation.
+ */
+export function replyFields(
+  email: Pick<
+    EmailDetail,
+    "from" | "replyTo" | "subject" | "threadId" | "messageIdHeader" | "references"
+  >
+): { draft: { to: string; subject: string }; context?: ReplyContext } {
+  return {
+    draft: {
+      to: email.replyTo ?? email.from.email,
+      subject: replySubject(email.subject),
+    },
+    context: email.messageIdHeader
+      ? {
+          threadId: email.threadId,
+          inReplyTo: email.messageIdHeader,
+          references: [email.references, email.messageIdHeader]
+            .filter(Boolean)
+            .join(" "),
+        }
+      : undefined,
+  };
 }
 
 export function forwardSubject(subject: string): string {

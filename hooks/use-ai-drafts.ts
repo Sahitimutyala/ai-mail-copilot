@@ -1,10 +1,16 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { fetchJson } from "@/lib/fetch-json";
 import { useMailStore } from "@/store/mail-store";
 import type {
   AiDraft,
+  AiDraftKind,
   AiDraftListResponse,
   AiDraftPatch,
   NewAiDraft,
@@ -29,6 +35,39 @@ export function patchAiDraft(id: string, patch: AiDraftPatch): Promise<AiDraft> 
 
 export function removeAiDraft(id: string): Promise<{ ok: true }> {
   return fetchJson(`/api/drafts/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/**
+ * Saves the draft now in the compose card to the Firestore AI history and
+ * links the card to that record (further edits autosave there, see
+ * ComposeModal). Used by the assistant's tools and by smart replies.
+ * History is a side record: if it fails, the draft itself is untouched.
+ * Returns whether it was saved.
+ */
+export async function recordComposeAsAiDraft(
+  queryClient: QueryClient,
+  kind: AiDraftKind,
+  prompt: string
+): Promise<boolean> {
+  const { compose, setComposeLinks } = useMailStore.getState();
+  if (!compose.open) return false;
+  try {
+    const saved = await createAiDraft({
+      ...compose.draft,
+      kind,
+      prompt,
+      replyTo: compose.replyTo ?? null,
+    });
+    // Only link if the same compose session is still open.
+    if (useMailStore.getState().compose.open) {
+      setComposeLinks({ aiDraftId: saved.id });
+    }
+    queryClient.invalidateQueries({ queryKey: AI_DRAFTS_KEY });
+    return true;
+  } catch (error) {
+    console.warn("AI draft history: save failed", error);
+    return false;
+  }
 }
 
 /** The signed-in user's draft history, filtered by the search text. */
